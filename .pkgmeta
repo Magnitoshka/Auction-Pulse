@@ -1,0 +1,5 @@
+package-as: AuctionPulse
+
+ignore:
+  - README.md
+  - .gitignore
