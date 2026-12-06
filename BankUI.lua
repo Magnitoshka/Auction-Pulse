@@ -457,13 +457,14 @@ grip:SetPoint("BOTTOMRIGHT", bf, "BOTTOMRIGHT", -4, 4)
 grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
 grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
 grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-grip:SetScript("OnMouseDown", function() if not DB.locked then bf:StartSizing("BOTTOMRIGHT") end end)
-grip:SetScript("OnMouseUp", function()
-  bf:StopMovingOrSizing()
-  DB.bankW, DB.bankH = bf:GetWidth(), bf:GetHeight()
-  SavePos()
-  ns.RenderBanks()
-end)
+ns.ResizeGrip(grip, bf, 460, 300, 1400, 1100,
+  function() return not DB.locked end,
+  function()
+    DB.bankW, DB.bankH = bf:GetWidth(), bf:GetHeight()
+    SavePos()
+    ns.RenderBanks()
+  end, 620, 440)
+bf:HookScript("OnShow", function() ns.FitToScreen(bf) end)
 
 ------------------------------------------------------------------------
 -- Ячейки предметов

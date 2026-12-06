@@ -1,6 +1,6 @@
 # AuctionPulse
 
-**Your auctions and all your characters' banks — in one World of Warcraft addon.**
+**Your auctions, all your characters' banks and profitable recipes — in one World of Warcraft addon.**
 
 ## 🔨 Auction tracking
 - Every lot you post appears with a **live timer** until it returns
@@ -16,10 +16,17 @@
 - Item tooltips show **who has the item and how many**
 - Warband bank supported where available
 
+## 📜 Profitable recipes
+- A sortable table of **recipes worth buying on the auction house**: recipe price, reagent cost, sale price, **profit per craft**, payback and margin
+- Learns every recipe of your professions — **even unlearned ones** — just by opening the profession window once
+- Prices from its own full auction scan, **Auctionator** and **Mastercraft**; vendor reagents at vendor price
+- Right-click a recipe to make an **Auctionator shopping list**
+
 ## 🧭 How to open
 - **Coin** at the minimap — your auctions
 - **Chest** at the minimap, in the backpack's money bar or next to the bank — character banks
-- Commands: `/aht` — auctions, `/apb` — banks, `/aht config` — settings
+- **Scroll** at the minimap or next to the auction house — profitable recipes
+- Commands: `/aht` — auctions, `/apb` — banks, `/apr` — recipes, `/aht config` — settings
 
 > A character's bank is remembered after that character opens the bank once with the addon enabled.
 
@@ -32,7 +39,7 @@ Copy the addon into `World of Warcraft\_<version>_\Interface\AddOns\AuctionPulse
 
 # AuctionPulse (RU)
 
-**Ваши лоты на аукционе и банки всех персонажей — в одном аддоне.**
+**Ваши лоты на аукционе, банки всех персонажей и выгодные рецепты — в одном аддоне.**
 
 ## 🔨 Аукцион
 - Каждый выставленный лот с **таймером** до возврата
@@ -48,10 +55,17 @@ Copy the addon into `World of Warcraft\_<version>_\Interface\AddOns\AuctionPulse
 - В подсказке предмета видно, **у кого он лежит и сколько**
 - Поддержка банка отряда, если он есть в игре
 
+## 📜 Выгодные рецепты
+- Таблица с сортировкой: **какие рецепты стоит купить на аукционе** — цена рецепта, реагенты, продажа, **прибыль с крафта**, окупаемость и маржа
+- Запоминает все рецепты ваших профессий — **даже неизученные** — достаточно один раз открыть окно профессии
+- Цены из своего скана аукциона, **Auctionator** и **Mastercraft**; реагенты от торговца — по цене торговца
+- Правый клик по рецепту — **список покупок в Auctionator**
+
 ## 🧭 Как открыть
 - **Монета** у миникарты — ваши лоты
 - **Сундук** у миникарты, в строке денег рюкзака или у окна банка — банки персонажей
-- Команды: `/aht` — аукцион, `/apb` — банки, `/aht config` — настройки
+- **Свиток** у миникарты или у окна аукциона — выгодные рецепты
+- Команды: `/aht` — аукцион, `/apb` — банки, `/apr` — рецепты, `/aht config` — настройки
 
 > Банк персонажа запоминается, когда этот персонаж один раз откроет банк с включённым аддоном.
 

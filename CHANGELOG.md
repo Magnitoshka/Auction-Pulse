@@ -1,3 +1,41 @@
+# 📜 AuctionPulse 2.2 — Profitable Recipes
+
+## ✨ New: Profitable Recipes
+Find out **which recipes to buy on the auction house to make money crafting**.
+
+- 📋 **Sortable table** — recipe price, reagent cost, sale price, **profit per craft**, crafts to pay off the recipe, margin %
+- 🧠 **Learns from the game itself** — open your profession window once and the addon remembers **every recipe of that profession, even unlearned ones**, with its reagents
+- 🔎 **Prices from everywhere** — its own auction scan, plus **Auctionator** and **Mastercraft** data if you use them; the freshest price wins
+- ⚡ **Scan any time** — a full scan of the whole auction house in seconds when the game allows it (once per 15 min), otherwise a **quick scan** of the Recipes category and just the items those recipes need, with no time limit
+- 👥 **Any profession, even one you don't have** — click a profession link in chat or open an alt's profession window, and with **AtlasLoot** installed recipes of every profession are filled in automatically
+- 🧵 **Vendor reagents** are priced at the vendor when that's cheaper (thread, vials, flux...)
+- 🛒 **Right-click a row** to create an **Auctionator shopping list** with the recipe and all reagents
+- Filters: profession, profitable only, hide known recipes, search
+- Open it with the **scroll** at the minimap, the icon next to the auction house window, or `/apr`
+
+> Profit is calculated after the 5% auction house cut.
+
+---
+
+# 📜 AuctionPulse 2.2 — выгодные рецепты
+
+## ✨ Новое: выгодные рецепты
+Узнайте, **какие рецепты купить на аукционе, чтобы заработать на крафте**.
+
+- 📋 **Таблица с сортировкой** — цена рецепта, стоимость реагентов, цена продажи, **прибыль с крафта**, за сколько крафтов окупится рецепт, маржа
+- 🧠 **Учится у самой игры** — откройте окно профессии один раз, и аддон запомнит **все её рецепты, даже неизученные**, вместе с реагентами
+- 🔎 **Цены отовсюду** — свой скан аукциона плюс данные **Auctionator** и **Mastercraft**, если вы ими пользуетесь; берётся самая свежая цена
+- ⚡ **Скан в любой момент** — полный скан всего аукциона за секунды, когда игра разрешает (раз в 15 минут), а в остальное время **быстрый скан**: категория «Рецепты» и только нужные для них предметы, без ограничений по времени
+- 👥 **Любая профессия, даже которой у вас нет** — кликните по ссылке на профессию в чате или откройте окно профессии у твинка, а с установленным **AtlasLoot** рецепты всех профессий подтягиваются сами
+- 🧵 **Реагенты от торговца** (нитки, флаконы, флюс) считаются по цене торговца, если так дешевле
+- 🛒 **Правый клик по строке** — **список покупок в Auctionator** с рецептом и всеми реагентами
+- Фильтры: профессия, только прибыльные, скрыть изученные, поиск
+- Открыть: **свиток** у миникарты, значок у окна аукциона или `/apr`
+
+> Прибыль считается после комиссии аукциона 5%.
+
+---
+
 # 🏦 AuctionPulse 2.1 — Your bank, everywhere
 
 **AuctionWatch is now AuctionPulse!** Same auction tracking you know, plus a brand-new feature you've been missing.

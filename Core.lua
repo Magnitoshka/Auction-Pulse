@@ -94,6 +94,83 @@ function ns.Dur(sec)
   return string.format("%d:%02d", m, s)
 end
 
+------------------------------------------------------------------------
+-- Окна: размер не больше экрана и свой уголок для растягивания.
+-- Стандартный StartSizing сбивается, когда у окна свой масштаб: размер прыгает
+-- при каждом клике. Здесь размер считается от движения мыши.
+------------------------------------------------------------------------
+local function ScreenSize(frame)
+  local s = frame:GetEffectiveScale()
+  local ps = UIParent:GetEffectiveScale()
+  return UIParent:GetWidth() * ps / s, UIParent:GetHeight() * ps / s
+end
+
+function ns.FitToScreen(frame)
+  local sw, sh = ScreenSize(frame)
+  local w, h = frame:GetWidth(), frame:GetHeight()
+  if w > sw - 20 then frame:SetWidth(math.max(100, sw - 20)) end
+  if h > sh - 20 then frame:SetHeight(math.max(100, sh - 20)) end
+end
+
+-- grip: кнопка-уголок; canResize(): можно ли сейчас; onDone(): сохранить размер
+function ns.ResizeGrip(grip, frame, minW, minH, maxW, maxH, canResize, onDone, defW, defH)
+  grip:SetScript("OnMouseDown", function(self, button)
+    if button == "RightButton" then
+      -- правый клик: обычный размер
+      if defW then
+        frame:SetSize(defW, defH)
+        ns.FitToScreen(frame)
+        if onDone then onDone() end
+      end
+      return
+    end
+    if canResize and not canResize() then return end
+    local l, t = frame:GetLeft(), frame:GetTop()
+    if not l or not t then return end
+    -- растём вправо и вниз от левого верхнего угла
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    local s = frame:GetEffectiveScale()
+    local cx, cy = GetCursorPosition()
+    self.start = { cx / s, cy / s, frame:GetWidth(), frame:GetHeight() }
+    self:SetScript("OnUpdate", function(g)
+      local st = g.start
+      if not st then return end
+      local sc = frame:GetEffectiveScale()
+      local x, y = GetCursorPosition()
+      x, y = x / sc, y / sc
+      local sw = ScreenSize(frame)
+      local left, top = frame:GetLeft() or 0, frame:GetTop() or 0
+      local w = st[3] + (x - st[1])
+      local h = st[4] + (st[2] - y)
+      w = math.max(minW, math.min(w, maxW, sw - left))
+      h = math.max(minH, math.min(h, maxH, top))
+      frame:SetSize(w, h)
+    end)
+  end)
+  grip:SetScript("OnMouseUp", function(self, button)
+    if button == "RightButton" then return end
+    self:SetScript("OnUpdate", nil)
+    if not self.start then return end
+    self.start = nil
+    if onDone then onDone() end
+  end)
+  grip:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(T("Тяните - изменить размер окна"), 1, 0.82, 0)
+    if defW then GameTooltip:AddLine(T("Правый клик - обычный размер"), 0.6, 1, 0.6) end
+    GameTooltip:Show()
+  end)
+  grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  grip:SetScript("OnHide", function(self)
+    if self.start then
+      self:SetScript("OnUpdate", nil)
+      self.start = nil
+      if onDone then onDone() end
+    end
+  end)
+end
+
 function ns.Clock(ts)
   if not ts then return "?" end
   if date("%d.%m", ts) ~= date("%d.%m") then return date("%d.%m %H:%M", ts) end
@@ -817,6 +894,10 @@ local DEFAULTS = {
   -- банки персонажей
   minimapBank = true, mmBankAngle = 235, tipCounts = true, bagIcons = true, bagsAutoOpen = false,
   bankShown = false, bankW = 620, bankH = 440, bankSel = "*", bankMode = "bank",
+  -- выгодные рецепты
+  minimapCraft = true, mmCraftAngle = 270, craftAHIcon = true, craftAutoOpen = true,
+  craftAtr = true, craftMc = true, craftAL = true, craftSort = "profit", craftDesc = true, craftProf = 0,
+  craftOnlyProfit = false, craftHideKnown = false,
 }
 
 local function DeepCopy(v)
@@ -845,6 +926,8 @@ local function Init()
   ns.InitUI(DB)
   ns.InitBanks(DB)
   ns.InitBankUI(DB)
+  ns.InitCraft(DB)
+  ns.InitCraftUI(DB)
   ns.InitButtons(DB)
   ns.InitOptions(DB)
 end

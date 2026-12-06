@@ -1,11 +1,11 @@
 ## Interface: 16001
 ## Title: |cffffd100Auction|rPulse
-## Notes: Your auctions (timers, sales, mail) and the banks of all your characters, anywhere in the world
-## Notes-ruRU: Ваши лоты на аукционе (таймеры, продажи, почта) и банки всех ваших персонажей в любом месте мира
+## Notes: Your auctions (timers, sales, mail), the banks of all your characters and profitable recipes to buy
+## Notes-ruRU: Ваши лоты на аукционе (таймеры, продажи, почта), банки всех персонажей и выгодные рецепты для покупки
 ## Author: Claude
-## Version: 2.1
+## Version: 2.2
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
-## SavedVariables: AuctionPulseBanks
+## SavedVariables: AuctionPulseBanks, AuctionPulseCraft
 ## SavedVariablesPerCharacter: AuctionPulseDB, AuctionWatchDB
 ## AddonCompartmentFunc: AuctionPulse_OnCompartmentClick
 
@@ -15,5 +15,7 @@ Toast.lua
 UI.lua
 Banks.lua
 BankUI.lua
+Craft.lua
+CraftUI.lua
 Buttons.lua
 Options.lua

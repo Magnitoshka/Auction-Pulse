@@ -11,7 +11,7 @@ local BD = {
 }
 
 local opt = CreateFrame("Frame", "AuctionPulseOptions", UIParent, "BackdropTemplate")
-opt:SetSize(360, 632)
+opt:SetSize(720, 632)
 opt:SetPoint("CENTER", UIParent, "CENTER", 0, 30)
 opt:SetFrameStrata("DIALOG")
 opt:SetToplevel(true)
@@ -37,15 +37,16 @@ oclose:SetScript("OnClick", function() opt:Hide() end)
 
 local refreshers = {}
 local y = -44
+local COLX = 0 -- сдвиг колонки: настройки идут в две колонки
 
 local function Section(text)
   local fs = opt:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  fs:SetPoint("TOPLEFT", opt, "TOPLEFT", 16, y)
+  fs:SetPoint("TOPLEFT", opt, "TOPLEFT", 16 + COLX, y)
   fs:SetText(text)
   local line = opt:CreateTexture(nil, "ARTWORK")
   line:SetHeight(1)
-  line:SetPoint("TOPLEFT", opt, "TOPLEFT", 16, y - 16)
-  line:SetPoint("TOPRIGHT", opt, "TOPRIGHT", -16, y - 16)
+  line:SetPoint("TOPLEFT", opt, "TOPLEFT", 16 + COLX, y - 16)
+  line:SetWidth(328)
   line:SetColorTexture(0.85, 0.65, 0.25, 0.4)
   y = y - 24
 end
@@ -53,7 +54,7 @@ end
 local function Check(label, key, onChange, x)
   local cb = CreateFrame("CheckButton", nil, opt, "UICheckButtonTemplate")
   cb:SetSize(24, 24)
-  cb:SetPoint("TOPLEFT", opt, "TOPLEFT", x or 18, y)
+  cb:SetPoint("TOPLEFT", opt, "TOPLEFT", (x or 18) + COLX, y)
   local fs = opt:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   fs:SetPoint("LEFT", cb, "RIGHT", 2, 1)
   fs:SetText(label)
@@ -67,11 +68,11 @@ end
 
 local function Stepper(label, get, change, fmt)
   local fs = opt:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  fs:SetPoint("TOPLEFT", opt, "TOPLEFT", 22, y - 4)
+  fs:SetPoint("TOPLEFT", opt, "TOPLEFT", 22 + COLX, y - 4)
   fs:SetText(label)
   local minus = CreateFrame("Button", nil, opt, "UIPanelButtonTemplate")
   minus:SetSize(24, 20)
-  minus:SetPoint("TOPLEFT", opt, "TOPLEFT", 220, y)
+  minus:SetPoint("TOPLEFT", opt, "TOPLEFT", 220 + COLX, y)
   minus:SetText("-")
   local val = opt:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   val:SetPoint("LEFT", minus, "RIGHT", 0, 0)
@@ -94,7 +95,7 @@ local function Round(v, step) return math.floor(v / step + 0.5) * step end
 local function Button(label, w, x, yy, onClick)
   local b = CreateFrame("Button", nil, opt, "UIPanelButtonTemplate")
   b:SetSize(w, 22)
-  b:SetPoint("TOPLEFT", opt, "TOPLEFT", x, yy)
+  b:SetPoint("TOPLEFT", opt, "TOPLEFT", x + COLX, yy)
   b:SetText(label)
   b:SetScript("OnClick", onClick)
   return b
@@ -144,7 +145,7 @@ end, function(v) return v .. T(" ч") end)
 y = y - 4
 Button(T("Очистить завершённые"), 160, 18, y, function() ns.ClearDone(); ns.Render() end)
 Button(T("Сбросить положение"), 156, 184, y, function()
-  ns.ResetMainPos(); ns.ResetToastPos(); ns.ResetBankPos()
+  ns.ResetMainPos(); ns.ResetToastPos(); ns.ResetBankPos(); ns.ResetCraftPos()
 end)
 y = y - 32
 
@@ -161,9 +162,33 @@ y = y - 30
 Button(T("Открыть банки"), 160, 18, y, function() ns.ToggleBanks(true) end)
 Button(T("Подсказки снова"), 156, 184, y, function() ns.ShowHelpAgain() end)
 
+-- Вторая колонка: выгодные рецепты
+COLX, y = 360, -44
+Section(T("Выгодные рецепты"))
+local craftHelp = opt:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+craftHelp:SetPoint("TOPLEFT", opt, "TOPLEFT", 22 + COLX, y)
+craftHelp:SetWidth(320)
+craftHelp:SetJustifyH("LEFT")
+craftHelp:SetSpacing(2)
+craftHelp:SetText(T("Откройте окно каждой своей профессии хотя бы раз - аддон запомнит все её рецепты, даже неизученные. Чужие профессии: ссылка на профессию в чате, окно профессии у твинка или AtlasLoot."))
+y = y - 58
+Check(T("Цены из Auctionator"), "craftAtr", function() if ns.ResetCraftCandidates then ns.ResetCraftCandidates() end; ns.craftDirty = true end)
+y = y - 26
+Check(T("Цены из Mastercraft"), "craftMc", function() if ns.ResetCraftCandidates then ns.ResetCraftCandidates() end; ns.craftDirty = true end)
+y = y - 26
+Check(T("Рецепты из AtlasLoot (для чужих профессий)"), "craftAL", function() if ns.ResetCraftMap then ns.ResetCraftMap() end; ns.craftDirty = true end)
+y = y - 26
+Check(T("Открывать таблицу после скана аукциона"), "craftAutoOpen")
+y = y - 26
+Check(T("Кнопка рецептов у миникарты"), "minimapCraft", function() ns.UpdateMinimap() end)
+y = y - 26
+Check(T("Значок у окна аукциона"), "craftAHIcon", function() if ns.ApplyAHIcon then ns.ApplyAHIcon() end end)
+y = y - 30
+Button(T("Открыть рецепты"), 160, 18, y, function() ns.ToggleCraft(true) end)
+
 local hint = opt:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 hint:SetPoint("BOTTOM", opt, "BOTTOM", 0, 12)
-hint:SetText(T("Монета у миникарты - аукционы, сундук - банки.  /apb - банки"))
+hint:SetText(T("У миникарты: монета - аукционы, сундук - банки, свиток - рецепты.   /apb - банки, /apr - рецепты"))
 
 function ns.RefreshOptions()
   if not DB or not opt:IsShown() then return end
@@ -320,10 +345,27 @@ local mmBank = MakeMinimapButton("AuctionPulseBankMinimapButton", ns.BANK_ICON o
     GameTooltip:Show()
   end)
 
+-- Кнопка выгодных рецептов
+local mmCraft = MakeMinimapButton("AuctionPulseCraftMinimapButton", ns.CRAFT_ICON or "Interface\\Icons\\INV_Scroll_03", "mmCraftAngle", 270,
+  function(_, button)
+    if button == "RightButton" then ns.ToggleOptions() else ns.ToggleCraft() end
+  end,
+  function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText(T("AuctionPulse - выгодные рецепты"), 1, 0.82, 0)
+    GameTooltip:AddLine(T("Какие рецепты купить на аукционе, чтобы заработать на крафте."), 0.85, 0.85, 0.85, true)
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(T("Левый клик - открыть таблицу рецептов"), 0.6, 1, 0.6)
+    GameTooltip:AddLine(T("Правый клик - настройки"), 0.6, 1, 0.6)
+    GameTooltip:AddLine(T("Зажмите и тяните - передвинуть эту кнопку"), 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+  end)
+
 function ns.UpdateMinimap()
   DB.minimap = true
   mm:Show()
   if DB.minimapBank == false then mmBank:Hide() else mmBank:Show() end
+  if DB.minimapCraft == false then mmCraft:Hide() else mmCraft:Show() end
   PlaceMinimap()
 end
 
@@ -337,6 +379,8 @@ SlashCmdList.AUCTIONPULSE = function(msg)
   msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   if msg == "bank" or msg == "banks" or msg == "\208\177\208\176\208\189\208\186" then
     ns.ToggleBanks()
+  elseif msg == "craft" or msg == "recipes" or msg == "scan" then
+    if msg == "scan" then ns.StartCraftScan() else ns.ToggleCraft() end
   elseif msg == "config" or msg == "options" or msg == "settings" then
     ns.ToggleOptions()
   elseif msg == "test" then
@@ -344,7 +388,7 @@ SlashCmdList.AUCTIONPULSE = function(msg)
   elseif msg == "move" then
     ns.ToastMoveMode(not ns.moving)
   elseif msg == "reset" then
-    ns.ResetMainPos(); ns.ResetToastPos(); ns.ResetBankPos()
+    ns.ResetMainPos(); ns.ResetToastPos(); ns.ResetBankPos(); ns.ResetCraftPos()
     ns.Print(T("положение окна и уведомлений сброшено"))
   else
     ns.ShowMain()
@@ -353,6 +397,11 @@ end
 
 SLASH_AUCTIONPULSEBANK1 = "/apb"
 SlashCmdList.AUCTIONPULSEBANK = function() ns.ToggleBanks() end
+
+SLASH_AUCTIONPULSECRAFT1 = "/apr"
+SlashCmdList.AUCTIONPULSECRAFT = function(msg)
+  if (msg or ""):lower():find("scan") then ns.StartCraftScan() else ns.ToggleCraft() end
+end
 
 function AuctionPulse_OnCompartmentClick(_, button)
   if button == "RightButton" then ns.ToggleOptions()

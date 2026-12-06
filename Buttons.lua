@@ -274,7 +274,7 @@ local HBD = {
 }
 
 -- dir = "up": табличка над кнопкой, стрелка вниз; "down": под кнопкой, стрелка вверх
-local function AttachHelp(icon, key, text, dir)
+local function AttachHelp(icon, key, text, dir, titleText)
   local h = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
   h:SetFrameStrata("FULLSCREEN_DIALOG")
   h:SetClampedToScreen(true)
@@ -289,7 +289,7 @@ local function AttachHelp(icon, key, text, dir)
   title:SetPoint("TOPLEFT", h, "TOPLEFT", 12, -11)
   title:SetWidth(226)
   title:SetJustifyH("LEFT")
-  title:SetText(T("Новое: банки персонажей"))
+  title:SetText(titleText or T("Новое: банки персонажей"))
 
   local body = h:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   body:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
@@ -366,6 +366,65 @@ AttachHelp(bankIcon, "bank",
   T("Этот сундучок показывает банки и сумки всех ваших персонажей. Банк каждого персонажа запоминается, когда он его открывает."),
   "down")
 
+------------------------------------------------------------------------
+-- 3) Значок «Выгодные рецепты» справа от окна аукциона
+------------------------------------------------------------------------
+local ahIcon = CreateFrame("Button", "AuctionPulseAHIcon", UIParent)
+ahIcon:SetSize(34, 34)
+ahIcon:SetFrameStrata("HIGH")
+ahIcon:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+do
+  local bg = ahIcon:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints(ahIcon)
+  bg:SetColorTexture(0, 0, 0, 0.7)
+  local ic = ahIcon:CreateTexture(nil, "ARTWORK")
+  ic:SetPoint("TOPLEFT", ahIcon, "TOPLEFT", 2, -2)
+  ic:SetPoint("BOTTOMRIGHT", ahIcon, "BOTTOMRIGHT", -2, 2)
+  ic:SetTexture(ns.CRAFT_ICON or "Interface\\Icons\\INV_Scroll_03")
+  ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  local border = ahIcon:CreateTexture(nil, "OVERLAY")
+  border:SetAllPoints(ahIcon)
+  border:SetTexture("Interface\\Common\\WhiteIconFrame")
+  border:SetVertexColor(0.95, 0.75, 0.3)
+end
+ahIcon:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+ahIcon:SetPushedTexture("Interface\\Buttons\\UI-Quickslot-Depress")
+ahIcon:SetScript("OnClick", function(self, button)
+  if self.help then self.help:Dismiss() end
+  if button == "RightButton" then ns.StartCraftScan() else ns.ToggleCraft() end
+end)
+ahIcon:SetScript("OnEnter", function(self)
+  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+  GameTooltip:SetText(T("AuctionPulse - выгодные рецепты"), 1, 0.82, 0)
+  GameTooltip:AddLine(T("Какие рецепты купить на аукционе, чтобы заработать на крафте."), 0.85, 0.85, 0.85, true)
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(T("Левый клик - открыть таблицу рецептов"), 0.6, 1, 0.6)
+  GameTooltip:AddLine(T("Правый клик - сканировать аукцион"), 0.6, 1, 0.6)
+  local left = ns.CraftScanLeft and ns.CraftScanLeft() or 0
+  if left > 0 then GameTooltip:AddLine(string.format(T("Полный скан снова через %s, быстрый - сейчас"), ns.Dur(left)), 1, 0.5, 0.3) end
+  GameTooltip:Show()
+end)
+ahIcon:SetScript("OnLeave", function() GameTooltip:Hide() end)
+ahIcon:Hide()
+
+function ns.ApplyAHIcon()
+  if not DB then return end
+  local f = _G.AuctionHouseFrame or _G.AuctionFrame
+  if DB.craftAHIcon == false or not f then ahIcon:Hide(); return end
+  if ahIcon.host ~= f then
+    ahIcon.host = f
+    ahIcon:SetParent(f)
+    ahIcon:SetFrameStrata("HIGH")
+    ahIcon:ClearAllPoints()
+    ahIcon:SetPoint("TOPLEFT", f, "TOPRIGHT", 4, -6)
+  end
+  ahIcon:Show()
+end
+
+AttachHelp(ahIcon, "craft",
+  T("Здесь видно, какие рецепты купить на аукционе, чтобы заработать на крафте. Правый клик - просканировать аукцион."),
+  "down", T("Новое: выгодные рецепты"))
+
 -- Приветствие при самом первом входе: подсказывает открыть сумки
 local function Welcome()
   if not DB or ns.GetHelpFlag("intro") or ns.GetHelpFlag("bag") then return end
@@ -383,6 +442,7 @@ function ns.ShowHelpAgain()
   ns.ResetHelp()
   if bagIcon.help and bagIcon:IsVisible() then bagIcon.help:Try() end
   if bankIcon.help and bankIcon:IsVisible() then bankIcon.help:Try() end
+  if ahIcon.help and ahIcon:IsVisible() then ahIcon.help:Try() end
   ns.Print(T("подсказки покажутся снова, когда появятся кнопки"))
 end
 
@@ -390,8 +450,17 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 pcall(ev.RegisterEvent, ev, "BANKFRAME_OPENED")
 pcall(ev.RegisterEvent, ev, "BAG_OPEN")
-ev:SetScript("OnEvent", function(_, event)
+pcall(ev.RegisterEvent, ev, "AUCTION_HOUSE_SHOW")
+pcall(ev.RegisterEvent, ev, "PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+ev:SetScript("OnEvent", function(_, event, a1)
   if not DB then return end
+  if event == "AUCTION_HOUSE_SHOW" or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then
+    local PIT = Enum and Enum.PlayerInteractionType
+    if event == "AUCTION_HOUSE_SHOW" or (PIT and a1 == PIT.Auctioneer) then
+      if C_Timer and C_Timer.After then C_Timer.After(0, ns.ApplyAHIcon) else ns.ApplyAHIcon() end
+    end
+    if event ~= "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" then return end
+  end
   if event == "PLAYER_LOGIN" then
     HookBagFrames()
     if C_Timer and C_Timer.After then C_Timer.After(6, Welcome) end

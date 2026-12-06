@@ -184,9 +184,17 @@ bankBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 bankBtn:SetScript("OnClick", function() ns.ToggleBanks() end)
 Tip(bankBtn, T("Банки персонажей"), T("Что лежит в банках и сумках всех ваших персонажей - смотреть можно где угодно, не подходя к банку."))
 
+local craftBtn = CreateFrame("Button", nil, bar)
+craftBtn:SetSize(16, 16)
+craftBtn:SetPoint("RIGHT", bankBtn, "LEFT", -5, 0)
+craftBtn:SetNormalTexture("Interface\\Icons\\INV_Scroll_03")
+craftBtn:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+craftBtn:SetScript("OnClick", function() ns.ToggleCraft() end)
+Tip(craftBtn, T("Выгодные рецепты"), T("Какие рецепты купить на аукционе, чтобы заработать на крафте."))
+
 local summary = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 summary:SetPoint("LEFT", title, "RIGHT", 8, 0)
-summary:SetPoint("RIGHT", bankBtn, "LEFT", -6, 0)
+summary:SetPoint("RIGHT", craftBtn, "LEFT", -6, 0)
 summary:SetJustifyH("LEFT")
 summary:SetWordWrap(false)
 
@@ -284,16 +292,14 @@ grip:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", -4, 4)
 grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
 grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
 grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-grip:SetScript("OnMouseDown", function()
-  if DB.locked or DB.minimized then return end
-  main:StartSizing("BOTTOMRIGHT")
-end)
-grip:SetScript("OnMouseUp", function()
-  main:StopMovingOrSizing()
-  DB.w, DB.h = main:GetWidth(), main:GetHeight()
-  ns.SaveMainPos()
-  UpdateScrollbar()
-end)
+ns.ResizeGrip(grip, main, 300, 150, 800, 1000,
+  function() return not DB.locked and not DB.minimized end,
+  function()
+    DB.w, DB.h = main:GetWidth(), main:GetHeight()
+    ns.SaveMainPos()
+    UpdateScrollbar()
+  end, 360, 400)
+main:HookScript("OnShow", function() ns.FitToScreen(main) end)
 
 ------------------------------------------------------------------------
 -- Строки и заголовки разделов
