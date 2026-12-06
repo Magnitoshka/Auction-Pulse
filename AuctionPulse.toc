@@ -3,7 +3,7 @@
 ## Notes: Your auctions (timers, sales, mail), the banks of all your characters and profitable recipes to buy
 ## Notes-ruRU: Ваши лоты на аукционе (таймеры, продажи, почта), банки всех персонажей и выгодные рецепты для покупки
 ## Author: Claude
-## Version: 2.3
+## Version: 2.2.1
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
 ## SavedVariables: AuctionPulseBanks, AuctionPulseCraft
 ## SavedVariablesPerCharacter: AuctionPulseDB, AuctionWatchDB

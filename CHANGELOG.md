@@ -1,4 +1,4 @@
-# 📜 AuctionPulse 2.3
+# 📜 AuctionPulse 2.2.1
 
 ## ✨ Profitable Recipes
 - 📊 **Competition at a glance** — new columns: how many crafted items are already on the auction house (green / yellow / orange by competition) and how many copies of the recipe are listed
@@ -11,7 +11,7 @@
 
 ---
 
-# 📜 AuctionPulse 2.3
+# 📜 AuctionPulse 2.2.1
 
 ## ✨ Выгодные рецепты
 - 📊 **Конкуренция сразу видна** — новые колонки: сколько готовых вещей уже на аукционе (зелёный / жёлтый / оранжевый по уровню конкуренции) и сколько копий рецепта выставлено
