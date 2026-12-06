@@ -31,7 +31,7 @@ if not cf then
   cf:SetBackdropBorderColor(0.85, 0.65, 0.25, 1)
 end
 ns.craftFrame = cf
-cf:SetSize(880, 520)
+cf:SetSize(1000, 520)
 cf:SetPoint("CENTER")
 cf:SetFrameStrata("MEDIUM")
 cf:SetToplevel(true)
@@ -41,8 +41,8 @@ cf:SetResizable(true)
 cf:EnableMouse(true)
 cf:Hide()
 table.insert(UISpecialFrames, "AuctionPulseCraftFrame")
-if cf.SetResizeBounds then cf:SetResizeBounds(720, 340, 1600, 1200)
-elseif cf.SetMinResize then cf:SetMinResize(720, 340); cf:SetMaxResize(1600, 1200) end
+if cf.SetResizeBounds then cf:SetResizeBounds(900, 340, 1800, 1200)
+elseif cf.SetMinResize then cf:SetMinResize(900, 340); cf:SetMaxResize(1800, 1200) end
 
 local function SavePos()
   local l, t = cf:GetLeft(), cf:GetTop()
@@ -236,13 +236,17 @@ end
 -- Колонки: ключ, заголовок, ширина (0 - тянется), подсказка
 local COLS = {
   { k = "name",    t = T("Рецепт"),      w = 0 },
-  { k = "price",   t = T("Цена рецепта"), w = 112, tip = T("Сколько стоит сам рецепт на аукционе.") },
-  { k = "cost",    t = T("Реагенты"),    w = 112, tip = T("Сколько стоят реагенты на один крафт: у торговца или на аукционе - что дешевле.") },
-  { k = "sell",    t = T("Продажа"),     w = 112, tip = T("Цена того, что получится за один крафт, на аукционе.") },
-  { k = "profit",  t = T("Прибыль"),     w = 112, tip = T("Сколько вы заработаете с одного крафта: продажа минус комиссия аукциона 5% минус реагенты.") },
-  { k = "payback", t = T("Окупится"),    w = 84,  tip = T("Сколько крафтов нужно, чтобы вернуть деньги за рецепт.") },
-  { k = "margin",  t = T("Маржа"),       w = 64,  tip = T("Прибыль в процентах от стоимости реагентов.") },
+  { k = "price",   t = T("Цена рецепта"), w = 104, tip = T("Сколько стоит сам рецепт на аукционе.") },
+  { k = "recipes", t = T("Рецептов"),    w = 66,  tip = T("Сколько таких рецептов сейчас выставлено на аукционе.") },
+  { k = "cost",    t = T("Реагенты"),    w = 104, tip = T("Сколько стоят реагенты на один крафт: у торговца или на аукционе - что дешевле.") },
+  { k = "sell",    t = T("Продажа"),     w = 104, tip = T("Цена того, что получится за один крафт, на аукционе.") },
+  { k = "onah",    t = T("Вещей на АХ"), w = 78,  tip = T("Сколько таких готовых вещей уже продаётся на аукционе - ваши конкуренты. Меньше - легче продать.") },
+  { k = "profit",  t = T("Прибыль"),     w = 108, tip = T("Сколько вы заработаете с одного крафта: продажа минус комиссия аукциона 5% минус реагенты.") },
+  { k = "payback", t = T("Окупится"),    w = 76,  tip = T("Сколько крафтов нужно, чтобы вернуть деньги за рецепт.") },
+  { k = "margin",  t = T("Маржа"),       w = 60,  tip = T("Прибыль в процентах от стоимости реагентов.") },
 }
+local COL = {}
+for i, c in ipairs(COLS) do COL[c.k] = i end
 
 local head = CreateFrame("Frame", nil, area)
 head:SetPoint("TOPLEFT", area, "TOPLEFT", 0, 0)
@@ -284,7 +288,7 @@ for i, c in ipairs(COLS) do
       DB.craftDesc = not DB.craftDesc
     else
       DB.craftSort = k
-      DB.craftDesc = (k ~= "name" and k ~= "price" and k ~= "cost" and k ~= "payback")
+      DB.craftDesc = (k ~= "name" and k ~= "price" and k ~= "cost" and k ~= "payback" and k ~= "onah" and k ~= "recipes")
     end
     ns.RenderCraft()
   end)
@@ -337,13 +341,13 @@ grip:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", -4, 4)
 grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
 grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
 grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-ns.ResizeGrip(grip, cf, 720, 340, 1600, 1200,
+ns.ResizeGrip(grip, cf, 900, 340, 1800, 1200,
   function() return not DB.locked end,
   function()
     DB.craftW, DB.craftH = cf:GetWidth(), cf:GetHeight()
     SavePos()
     ns.RenderCraft()
-  end, 880, 520)
+  end, 1000, 520)
 cf:HookScript("OnShow", function() ns.FitToScreen(cf) end)
 
 ------------------------------------------------------------------------
@@ -358,47 +362,66 @@ local function MoneyOr(v, size)
   return ns.Money(v, size or 11)
 end
 
-local function RowTooltip(self)
+local function HideCompare()
+  for _, t in ipairs(GameTooltip.shoppingTooltips or {}) do t:Hide() end
+  for _, n in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2", "ShoppingTooltip3" }) do
+    local t = _G[n]
+    if t and t:GetOwner() == GameTooltip then t:Hide() end
+  end
+end
+
+-- Подсказка строки: стандартная подсказка рецепта (как в сумках - с данными
+-- других аддонов), а внизу коротко расчёт AuctionPulse
+local function RowTooltip(self, owner)
   local d = self.d
   if not d then return end
-  GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-  local link = d.r.o and select(2, S(GII, d.r.o))
-  GameTooltip:SetText((link and ns.NameFromLink(link)) or d.name, 1, 0.82, 0)
-  if d.known then GameTooltip:AddLine(T("Этот персонаж уже знает рецепт"), 0.3, 1, 0.3) end
-  GameTooltip:AddLine(" ")
-  GameTooltip:AddDoubleLine(T("Рецепт на аукционе:"), MoneyOr(d.price), 0.8, 0.8, 0.8, 1, 1, 1)
-  GameTooltip:AddLine(" ")
-  GameTooltip:AddLine(T("Реагенты на один крафт:"), 1, 0.82, 0)
-  for _, p in ipairs(d.parts or {}) do
-    local name = S(GII, p.id) or ("#" .. p.id)
-    local left = name .. " x" .. p.n
-    local right = p.unit and (ns.Money(p.unit * p.n, 11) .. " |cff888888(" .. (SRC[p.src] or "?") .. ")|r")
-      or ("|cffff6040" .. T("нет цены") .. "|r")
-    GameTooltip:AddDoubleLine(left, right, 0.9, 0.9, 0.9, 1, 1, 1)
+  GameTooltip:SetOwner(owner or self, "ANCHOR_RIGHT")
+  -- без окна сравнения «Используется» с надетой вещью
+  if GameTooltip.supportsItemComparison ~= nil then
+    self.savedCompare = GameTooltip.supportsItemComparison
+    GameTooltip.supportsItemComparison = false
   end
-  GameTooltip:AddDoubleLine(T("Итого реагенты:"), MoneyOr(d.cost), 0.8, 0.8, 0.8, 1, 1, 1)
+  local _, link = S(GII, d.item)
+  local ok = false
+  if link then ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link) end
+  if not ok then ok = pcall(GameTooltip.SetItemByID, GameTooltip, d.item) end
+  if not ok then GameTooltip:SetText(d.name, 1, 0.82, 0) end
+
   GameTooltip:AddLine(" ")
+  GameTooltip:AddLine(T("AuctionPulse - выгодные рецепты"), 1, 0.82, 0)
+  if d.known then GameTooltip:AddLine(T("Этот персонаж уже знает рецепт"), 0.3, 1, 0.3) end
+  GameTooltip:AddDoubleLine(T("Реагенты на один крафт:"), MoneyOr(d.cost), 0.8, 0.8, 0.8, 1, 1, 1)
+  local miss = {}
+  for _, p in ipairs(d.parts or {}) do
+    if not p.unit then miss[#miss + 1] = S(GII, p.id) or ("#" .. p.id) end
+  end
+  if #miss > 0 then
+    GameTooltip:AddLine(T("Нет цены: ") .. table.concat(miss, ", "), 1, 0.4, 0.3, true)
+  end
   if d.r.o then
     local sellText = d.sell and (ns.Money(d.sell, 11) .. (d.q > 1 and (" |cff888888(" .. d.q .. " x " .. ns.Money(d.sellUnit, 10) .. ")|r") or ""))
       or ("|cffff6040" .. T("нет цены") .. "|r")
     GameTooltip:AddDoubleLine(T("Продажа на аукционе:"), sellText, 0.8, 0.8, 0.8, 1, 1, 1)
-    if d.sell then
-      GameTooltip:AddDoubleLine(T("Комиссия аукциона 5%:"), "-" .. ns.Money(d.sell * ns.CraftCut(), 11), 0.8, 0.8, 0.8, 1, 0.6, 0.6)
+    if d.onah then
+      GameTooltip:AddDoubleLine(T("Таких вещей уже на аукционе:"), d.onah .. (d.onahCap and "+" or ""), 0.8, 0.8, 0.8, 1, 1, 1)
     end
   else
     GameTooltip:AddLine(T("Этот рецепт ничего не создаёт - продать результат нельзя"), 1, 0.5, 0.3, true)
   end
+  if d.recipes then
+    GameTooltip:AddDoubleLine(T("Таких рецептов выставлено:"), d.recipes .. (d.recipesCap and "+" or ""), 0.8, 0.8, 0.8, 1, 1, 1)
+  end
   if d.profit then
     local good = d.profit > 0
-    GameTooltip:AddDoubleLine(T("Прибыль с крафта:"), ns.Money(d.profit, 12), 1, 0.82, 0, good and 0.3 or 1, good and 1 or 0.4, good and 0.3 or 0.4)
+    GameTooltip:AddDoubleLine(T("Прибыль с крафта:"), (good and "+" or "-") .. ns.Money(math.abs(d.profit), 12),
+      1, 0.82, 0, good and 0.3 or 1, good and 1 or 0.4, good and 0.3 or 0.4)
     if d.payback then
       GameTooltip:AddDoubleLine(T("Рецепт окупится за:"), string.format(T("%d крафтов"), d.payback), 0.8, 0.8, 0.8, 1, 1, 1)
     end
   end
-  GameTooltip:AddLine(" ")
-  GameTooltip:AddLine(T("Shift + клик - ссылка на рецепт в чат"), 0.5, 0.5, 0.5)
-  GameTooltip:AddLine(T("Правый клик - список покупок в Auctionator"), 0.5, 0.5, 0.5)
+  GameTooltip:AddLine(T("Shift + клик - ссылка в чат, правый клик - список покупок в Auctionator"), 0.5, 0.5, 0.5, true)
   GameTooltip:Show()
+  HideCompare()
 end
 
 local colsReady = false
@@ -410,6 +433,7 @@ local function LayoutRow(r)
     if i == 1 then
       fs:SetPoint("LEFT", r, "LEFT", c.x + 32, 0)
       fs:SetWidth(c.cw - 54)
+      if r.hit then r.hit:SetWidth(c.x + c.cw) end
       r.prof:ClearAllPoints()
       r.prof:SetPoint("RIGHT", r, "LEFT", c.x + c.cw - 4, 0)
     else
@@ -445,14 +469,39 @@ local function CreateRow(i)
   end
   r.prof = r:CreateTexture(nil, "ARTWORK")
   r.prof:SetSize(14, 14)
-  r:SetScript("OnEnter", RowTooltip)
-  r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- подсказка рецепта - только над иконкой и названием (первая колонка)
+  local hit = CreateFrame("Button", nil, r)
+  hit:SetPoint("TOPLEFT", r, "TOPLEFT", 0, 0)
+  hit:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 0, 0)
+  hit:SetWidth(200)
+  hit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  hit:SetScript("OnClick", function(_, button)
+    local f = r:GetScript("OnClick")
+    if f then f(r, button) end
+  end)
+  hit:SetScript("OnEnter", function()
+    r:LockHighlight()
+    RowTooltip(r, hit)
+  end)
+  hit:SetScript("OnLeave", function()
+    r:UnlockHighlight()
+    GameTooltip:Hide()
+    if r.savedCompare ~= nil then
+      GameTooltip.supportsItemComparison = r.savedCompare
+      r.savedCompare = nil
+    end
+  end)
+  r.hit = hit
+  -- игра может показать сравнение снова (например, при нажатии Shift) - сразу прячем
+  r:SetScript("OnUpdate", function(self)
+    if GameTooltip:GetOwner() == hit and hit:IsMouseOver() then HideCompare() end
+  end)
   r:SetScript("OnClick", function(self, button)
     local d = self.d
     if not d then return end
     if button == "RightButton" then
       ns.MakeShoppingList(d, 1)
-    elseif IsShiftKeyDown() then
+    elseif IsShiftKeyDown() or IsControlKeyDown() then
       local _, link = S(GII, d.item)
       if link then pcall(HandleModifiedItemClick, link) end
     end
@@ -519,21 +568,35 @@ local function DrawRows()
       r.cells[1]:SetText(d.name)
       r.cells[1]:SetTextColor(qr, qg, qb)
       r.prof:SetTexture(ns.SKILL_ICON[d.line] or CRAFT_ICON)
-      r.cells[2]:SetText(MoneyOr(d.price))
-      r.cells[3]:SetText(MoneyOr(d.cost))
-      r.cells[4]:SetText(d.r.o and MoneyOr(d.sell) or "|cff777777-|r")
+      local function Cnt(n, cap)
+        if n == nil then return "|cff777777?|r" end
+        return tostring(n) .. (cap and "+" or "")
+      end
+      r.cells[COL.price]:SetText(MoneyOr(d.price))
+      r.cells[COL.recipes]:SetText(Cnt(d.recipes, d.recipesCap))
+      r.cells[COL.cost]:SetText(MoneyOr(d.cost))
+      r.cells[COL.sell]:SetText(d.r.o and MoneyOr(d.sell) or "|cff777777-|r")
+      if not d.r.o then
+        r.cells[COL.onah]:SetText("|cff777777-|r")
+      elseif d.onah then
+        local n = d.onah
+        local col = (n <= 5 and "|cff40ff40") or (n <= 30 and "|cffffd100") or "|cffff8040"
+        r.cells[COL.onah]:SetText(col .. n .. (d.onahCap and "+" or "") .. "|r")
+      else
+        r.cells[COL.onah]:SetText("|cff777777?|r")
+      end
       if d.profit then
         local txt = ns.Money(math.abs(d.profit), 11)
-        r.cells[5]:SetText(d.profit >= 0 and ("|cff40ff40+" .. txt .. "|r") or ("|cffff5050-" .. txt .. "|r"))
+        r.cells[COL.profit]:SetText(d.profit >= 0 and ("|cff40ff40+" .. txt .. "|r") or ("|cffff5050-" .. txt .. "|r"))
       else
-        r.cells[5]:SetText("|cff777777?|r")
+        r.cells[COL.profit]:SetText("|cff777777?|r")
       end
-      r.cells[6]:SetText(d.payback and string.format(T("%d кр."), d.payback) or "|cff777777-|r")
+      r.cells[COL.payback]:SetText(d.payback and string.format(T("%d кр."), d.payback) or "|cff777777-|r")
       if d.margin then
         local m = math.floor(d.margin + 0.5)
-        r.cells[7]:SetText((m >= 0 and "|cff40ff40" or "|cffff5050") .. m .. "%|r")
+        r.cells[COL.margin]:SetText((m >= 0 and "|cff40ff40" or "|cffff5050") .. m .. "%|r")
       else
-        r.cells[7]:SetText("|cff777777-|r")
+        r.cells[COL.margin]:SetText("|cff777777-|r")
       end
       r.bg:SetColorTexture(1, 1, 1, ((offset + i) % 2 == 0) and 0.035 or 0)
       r:Show()
@@ -726,7 +789,7 @@ end
 
 function ns.InitCraftUI(db)
   DB = db
-  cf:SetSize(DB.craftW or 880, DB.craftH or 520)
+  cf:SetSize(math.max(DB.craftW or 1000, 900), DB.craftH or 520)
   cf:SetScale(DB.scale or 1)
   if DB.craftPos and DB.craftPos.x then
     cf:ClearAllPoints()

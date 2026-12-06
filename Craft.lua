@@ -284,7 +284,7 @@ function ns.CraftProfessions()
   for line, p in pairs(CDB.prof) do
     local n = 0
     for _ in pairs(p.list) do n = n + 1 end
-    out[#out + 1] = { line = line, name = p.name or tostring(line), n = n, at = p.at, icon = SKILL_ICON[line] }
+    out[#out + 1] = { line = line, name = ns.ProfName(line), n = n, at = p.at, icon = SKILL_ICON[line] }
   end
   table.sort(out, function(a, b) return a.name < b.name end)
   return out
@@ -356,6 +356,40 @@ function ns.AHPrice(id)
   return best, src, at
 end
 
+-- Сколько штук выставлено на аукционе - по тому же источнику, откуда цена.
+-- -> количество, «это не всё» (быстрый скан смотрел не все страницы)
+function ns.AHCount(id, src)
+  if not CDB or not id then return nil end
+  if src == "own" then
+    local book = OwnBook()
+    return book.counts and book.counts[id], book.capped and book.capped[id]
+  elseif src == "atr" then
+    local db = Auctionator and Auctionator.Database and Auctionator.Database.db
+    local e = type(db) == "table" and db[tostring(id)]
+    if type(e) == "table" and type(e.a) == "table" then
+      local day, n
+      for d, v in pairs(e.a) do
+        d = tonumber(d)
+        if d and (not day or d > day) then day, n = d, v end
+      end
+      return tonumber(n)
+    end
+  elseif src == "mc" then
+    if not mcCache then mcCache, mcAt = McBooks(), GetTime() end
+    local best, bt
+    for _, items in ipairs(mcCache or {}) do
+      local e = items[id]
+      if type(e) == "table" and (not bt or (e.t or 0) > bt) then best, bt = e, e.t or 0 end
+    end
+    if best and type(best.tiers) == "table" then
+      local n = 0
+      for _, t in ipairs(best.tiers) do n = n + (tonumber(t[2]) or 0) end
+      if n > 0 then return n end
+    end
+  end
+  return nil
+end
+
 local function VendorPrice(id)
   local v = CDB.vendor[id]
   local api = Auctionator and Auctionator.API and Auctionator.API.v1
@@ -420,7 +454,7 @@ function ns.CraftScanLeft()
   return math.max(0, last + GETALL_COOLDOWN - now)
 end
 
-local function FinishScan(prices, rows)
+local function FinishScan(prices, rows, counts)
   local book = OwnBook()
   local n = 0
   for _ in pairs(prices) do n = n + 1 end
@@ -430,6 +464,8 @@ local function FinishScan(prices, rows)
     return
   end
   book.items = prices
+  book.counts = counts or {}
+  book.capped = {}
   book.at = time()
   if ns.ResetCraftCandidates then ns.ResetCraftCandidates() end
   book.n = n
@@ -441,7 +477,7 @@ end
 
 -- Чтение списка по кадрам. get(i) -> itemID, выкуп за всю пачку, количество
 local function ReadRows(first, last, get, rows)
-  local prices, read = {}, 0
+  local prices, counts, read = {}, {}, 0
   local co = coroutine.create(function()
     for i = first, last do
       local ok, id, buyout, count = pcall(get, i)
@@ -449,6 +485,7 @@ local function ReadRows(first, last, get, rows)
         read = read + 1
         local unit = math.max(1, math.floor(buyout / count))
         if not prices[id] or unit < prices[id] then prices[id] = unit end
+        counts[id] = (counts[id] or 0) + count
       end
       if (i - first + 1) % CHUNK == 0 then
         ScanStatus(string.format(T("Читаю аукцион: %d%%"), math.floor((i - first + 1) * 100 / (last - first + 1))))
@@ -461,7 +498,7 @@ local function ReadRows(first, last, get, rows)
     local ok = coroutine.resume(co)
     if not ok then scan = nil; ScanStatus(T("Ошибка чтения аукциона")); return end
     if coroutine.status(co) ~= "dead" then return C_Timer.After(0, Step) end
-    FinishScan(prices, read)
+    FinishScan(prices, read, counts)
   end
   Step()
 end
@@ -526,17 +563,25 @@ local function QuickFinish()
   scan = nil
   quickDriver:Hide()
   local book = OwnBook()
+  book.counts = book.counts or {}
+  book.capped = book.capped or {}
+  local function Drop(id) book.items[id] = nil; book.counts[id] = nil; book.capped[id] = nil end
   -- рецепты: всё, чего больше нет в категории, убираем из своих цен
   for id in pairs(book.items) do
     local _, _, _, _, _, class = S(GIII, id)
-    if class == RECIPE_CLASS and not q.prices[id] then book.items[id] = nil end
+    if class == RECIPE_CLASS and not q.prices[id] then Drop(id) end
   end
   -- предметы, которые искали и не нашли: сейчас их на аукционе нет
   for _, id in ipairs(q.queue) do
-    if not q.prices[id] then book.items[id] = nil end
+    if not q.prices[id] then Drop(id) end
   end
   local n = 0
-  for id, p in pairs(q.prices) do book.items[id] = p; n = n + 1 end
+  for id, p in pairs(q.prices) do
+    book.items[id] = p
+    book.counts[id] = q.counts[id]
+    book.capped[id] = q.capped[id]
+    n = n + 1
+  end
   book.at = time()
   book.n = 0
   for _ in pairs(book.items) do book.n = book.n + 1 end
@@ -579,6 +624,7 @@ local function QuickRead()
     if id and count and count > 0 and buyout and buyout > 0 then
       local unit = math.max(1, math.floor(buyout / count))
       if not quick.prices[id] or unit < quick.prices[id] then quick.prices[id] = unit end
+      quick.counts[id] = (quick.counts[id] or 0) + count
     end
   end
   return n
@@ -609,9 +655,14 @@ local function QuickAdvance(got)
     end
     quick.phase = "items"
     BuildQueue()
-  elseif got > 0 and quick.page + 1 < MAX_ITEM_PAGES and (quick.page + 1) * PER_PAGE < (quick.total or 0) then
-    quick.page = quick.page + 1
-    return
+  elseif got > 0 and (quick.page + 1) * PER_PAGE < (quick.total or 0) then
+    if quick.page + 1 < MAX_ITEM_PAGES then
+      quick.page = quick.page + 1
+      return
+    end
+    -- остальные страницы не смотрим: лотов больше, чем насчитали
+    local id = quick.queue[quick.idx]
+    if id then quick.capped[id] = true end
   end
   quick.page = 0
   quick.idx = quick.idx + 1
@@ -659,7 +710,7 @@ local function StartQuickScan()
     ns.Print(T("этот клиент игры не умеет сканировать весь аукцион сразу"))
     return
   end
-  quick = { phase = "recipes", page = 0, prices = {}, queue = {}, idx = 0 }
+  quick = { phase = "recipes", page = 0, prices = {}, counts = {}, capped = {}, queue = {}, idx = 0 }
   scan = { kind = "quick" }
   ns.Print(T("быстрый скан: смотрю рецепты и нужные для них предметы - около 1-2 минут, не закрывайте аукцион"))
   QuickStatus()
@@ -758,7 +809,7 @@ function ns.BuildCraftRows()
   if not CDB then return rows, unknown end
   for itemID in pairs(CandidateItems()) do
     local recipeID, line = ns.RecipeForItem(itemID)
-    local price = ns.AHPrice(itemID)
+    local price, priceSrc = ns.AHPrice(itemID)
     if recipeID and price then
       local r = CDB.prof[line].list[recipeID]
       local cost, missing, parts = ns.CraftCost(r)
@@ -775,6 +826,9 @@ function ns.BuildCraftRows()
         sell = gross, sellUnit = sell, sellSrc = sellSrc, q = q, profit = profit, payback = payback, margin = margin,
         known = ns.KnowsRecipe(line, recipeID),
       }
+      local row = rows[#rows]
+      row.recipes, row.recipesCap = ns.AHCount(itemID, priceSrc)
+      if r.o and sellSrc then row.onah, row.onahCap = ns.AHCount(r.o, sellSrc) end
     elseif line and price and not (CDB.prof[line] and next(CDB.prof[line].list)) then
       unknown[line] = (unknown[line] or 0) + 1
     end

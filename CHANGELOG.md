@@ -1,3 +1,29 @@
+# 📜 AuctionPulse 2.3
+
+## ✨ Profitable Recipes
+- 📊 **Competition at a glance** — new columns: how many crafted items are already on the auction house (green / yellow / orange by competition) and how many copies of the recipe are listed
+- 🖱 **Standard item tooltip** — hovering a recipe's name shows the normal game tooltip with other addons' info (Auctionator, Mastercraft...) and a short AuctionPulse summary at the bottom
+- No more "Equipped" comparison popup in the recipe table; other columns don't pop up tooltips
+- Ctrl + click a recipe to preview the item
+
+## 🛠 Fixes
+- Profession names instead of numbers in the recipe database line
+
+---
+
+# 📜 AuctionPulse 2.3
+
+## ✨ Выгодные рецепты
+- 📊 **Конкуренция сразу видна** — новые колонки: сколько готовых вещей уже на аукционе (зелёный / жёлтый / оранжевый по уровню конкуренции) и сколько копий рецепта выставлено
+- 🖱 **Стандартная подсказка предмета** — при наведении на название рецепта показывается обычная подсказка игры с данными других аддонов (Auctionator, Mastercraft...) и коротким итогом AuctionPulse внизу
+- Больше нет окна сравнения «Используется» в таблице рецептов; над остальными колонками подсказки не появляются
+- Ctrl + клик по рецепту — примерить вещь
+
+## 🛠 Исправления
+- Названия профессий вместо номеров в строке базы рецептов
+
+---
+
 # 📜 AuctionPulse 2.2 — Profitable Recipes
 
 ## ✨ New: Profitable Recipes

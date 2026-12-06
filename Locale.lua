@@ -325,6 +325,14 @@ local EN = {
   ["Рецепты из AtlasLoot (для чужих профессий)"] = "Recipes from AtlasLoot (for other professions)",
   ["Тяните - изменить размер окна"] = "Drag - resize the window",
   ["Правый клик - обычный размер"] = "Right-click - default size",
+  ["Рецептов"] = "Recipes",
+  ["Сколько таких рецептов сейчас выставлено на аукционе."] = "How many copies of this recipe are listed on the auction house right now.",
+  ["Вещей на АХ"] = "Items on AH",
+  ["Сколько таких готовых вещей уже продаётся на аукционе - ваши конкуренты. Меньше - легче продать."] = "How many of the crafted items are already for sale on the auction house - your competition. Fewer means easier to sell.",
+  ["Таких рецептов выставлено:"] = "Copies of this recipe listed:",
+  ["Таких вещей уже на аукционе:"] = "Crafted items already on the AH:",
+  ["Нет цены: "] = "No price: ",
+  ["Shift + клик - ссылка в чат, правый клик - список покупок в Auctionator"] = "Shift + click - link to chat, right-click - Auctionator shopping list",
 }
 
 -- Перевод строки: на русском клиенте - как есть, иначе английский вариант
