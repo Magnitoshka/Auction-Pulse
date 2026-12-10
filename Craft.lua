@@ -305,7 +305,8 @@ local function AtrPrice(id)
   local p = S(api.GetAuctionPriceByItemID, "AuctionPulse", id)
   if type(p) ~= "number" or p <= 0 then return nil end
   local age = api.GetAuctionAgeByItemID and S(api.GetAuctionAgeByItemID, "AuctionPulse", id)
-  return p, time() - (tonumber(age) or 21) * 86400
+  -- Auctionator знает только день, а не час: считаем серединой того дня
+  return p, time() - ((tonumber(age) or 21) + 0.5) * 86400
 end
 
 local function McBooks()
@@ -337,29 +338,57 @@ local function McPrice(id)
 end
 
 -- Цена предмета на аукционе: самая свежая из доступных. -> цена, источник, время
-function ns.AHPrice(id)
+local FRESH = 12 * 3600 -- свой скан считается свежим 12 часов
+
+-- Свой свежий скан видел этот предмет? (полный скан видит всё; быстрый - рецепты и то, что искал)
+local function OwnCovers(book, id)
+  if not book.at or time() - book.at > FRESH then return false end
+  if book.full then return true end
+  if book.qset and book.qset[id] then return true end
+  if book.recipesCat then
+    local _, _, _, _, _, class = S(GIII, id)
+    if class == RECIPE_CLASS then return true end
+  end
+  return false
+end
+
+-- Цена на аукционе.
+-- kind = "min" - самый дешёвый лот (для покупки рецепта), иначе «рыночная»:
+-- без одиночных лотов по смешной цене.
+-- -> цена, источник, время, absent (свой свежий скан: сейчас на аукционе этого нет -
+--    цена тогда только по истории Auctionator / Mastercraft)
+function ns.AHPrice(id, kind)
   if not CDB or not id then return nil end
-  local best, src, at
   local book = OwnBook()
-  local own = book.items[id]
-  if own then best, src, at = own, "own", book.at or 0 end
-  local useAtr = DB.craftAtr ~= false
-  local useMc = DB.craftMc ~= false
-  if useAtr then
+  -- данные других аддонов
+  local best, src, at
+  if DB.craftAtr ~= false then
     local p, t = AtrPrice(id)
     if p and (not best or t > at) then best, src, at = p, "atr", t end
   end
-  if useMc then
+  if DB.craftMc ~= false then
     local p, t = McPrice(id)
-    if p and (not best or (t or 0) > at) then best, src, at = p, "mc", t end
+    if p and (not best or (t or 0) > at) then best, src, at = p, "mc", t or 0 end
   end
-  return best, src, at
+  -- свой скан: берём его, если он не старше данных других аддонов
+  local ownAt = book.at or 0
+  local own = book.items[id]
+  if own and (not best or ownAt >= at) then
+    local p = (kind ~= "min" and book.robust and book.robust[id]) or own
+    return p, "own", ownAt, false
+  end
+  -- свой свежий скан видел: сейчас этого на аукционе нет (если никто не сканировал позже)
+  if not own and OwnCovers(book, id) and (not best or ownAt >= at) then
+    return best, src, at, true
+  end
+  return best, src, at, false
 end
 
 -- Сколько штук выставлено на аукционе - по тому же источнику, откуда цена.
 -- -> количество, «это не всё» (быстрый скан смотрел не все страницы)
-function ns.AHCount(id, src)
+function ns.AHCount(id, src, absent)
   if not CDB or not id then return nil end
+  if absent then return 0 end
   if src == "own" then
     local book = OwnBook()
     return book.counts and book.counts[id], book.capped and book.capped[id]
@@ -402,11 +431,12 @@ end
 ns.VendorPrice = VendorPrice
 
 -- Цена покупки реагента: торговец или аукцион, что дешевле
+-- -> цена, источник, «сейчас на аукционе нет, цена по истории»
 function ns.BuyPrice(id)
-  local ah, src = ns.AHPrice(id)
+  local ah, src, _, absent = ns.AHPrice(id)
   local v = VendorPrice(id)
-  if v and (not ah or v <= ah) then return v, "vendor" end
-  return ah, src
+  if v and (not ah or absent or v <= ah) then return v, "vendor", false end
+  return ah, src, absent
 end
 
 -- Запоминаем цены торговцев (только товары без ограничения количества и за золото)
@@ -442,9 +472,17 @@ end
 ns.ahOpen = false
 local scan -- текущий скан
 
-local function ScanStatus(text)
+local function ScanStatus(text, short)
   ns.craftScanText = text
+  ns.craftScanShort = short
   ns.craftDirty = true
+end
+
+-- Открыт ли аукцион (по событиям и по самому окну - на случай /reload у аукциониста)
+function ns.AHIsOpen()
+  if ns.ahOpen then return true end
+  local f = _G.AuctionFrame or _G.AuctionHouseFrame
+  return f and f:IsShown() or false
 end
 
 function ns.CraftScanLeft()
@@ -454,7 +492,35 @@ function ns.CraftScanLeft()
   return math.max(0, last + GETALL_COOLDOWN - now)
 end
 
-local function FinishScan(prices, rows, counts)
+-- Три самых дешёвых лота предмета: чтобы один лот по смешной цене не портил расчёт
+local function AddLow(lows, id, unit)
+  local l = lows[id]
+  if not l then lows[id] = { unit }; return end
+  if #l < 3 or unit < l[3] then
+    l[#l + 1] = unit
+    table.sort(l)
+    if #l > 3 then l[4] = nil end
+  end
+end
+
+-- «Рыночная» цена: самый дешёвый лот, если это не явная ошибка продавца
+-- (в 4 с лишним раза дешевле следующего). Обычный демпинг вдвое - это реальная цена.
+local function Robust(l)
+  local p = l[1]
+  if l[2] and p < l[2] * 0.22 then
+    p = l[2]
+    if l[3] and p < l[3] * 0.22 then p = l[3] end
+  end
+  return p
+end
+
+local function RobustAll(lows)
+  local out = {}
+  for id, l in pairs(lows) do out[id] = Robust(l) end
+  return out
+end
+
+local function FinishScan(prices, rows, counts, lows)
   local book = OwnBook()
   local n = 0
   for _ in pairs(prices) do n = n + 1 end
@@ -464,8 +530,10 @@ local function FinishScan(prices, rows, counts)
     return
   end
   book.items = prices
+  book.robust = RobustAll(lows or {})
   book.counts = counts or {}
   book.capped = {}
+  book.full, book.recipesCat, book.qset = true, nil, nil
   book.at = time()
   if ns.ResetCraftCandidates then ns.ResetCraftCandidates() end
   book.n = n
@@ -477,7 +545,7 @@ end
 
 -- Чтение списка по кадрам. get(i) -> itemID, выкуп за всю пачку, количество
 local function ReadRows(first, last, get, rows)
-  local prices, counts, read = {}, {}, 0
+  local prices, counts, lows, read = {}, {}, {}, 0
   local co = coroutine.create(function()
     for i = first, last do
       local ok, id, buyout, count = pcall(get, i)
@@ -486,9 +554,11 @@ local function ReadRows(first, last, get, rows)
         local unit = math.max(1, math.floor(buyout / count))
         if not prices[id] or unit < prices[id] then prices[id] = unit end
         counts[id] = (counts[id] or 0) + count
+        AddLow(lows, id, unit)
       end
       if (i - first + 1) % CHUNK == 0 then
-        ScanStatus(string.format(T("Читаю аукцион: %d%%"), math.floor((i - first + 1) * 100 / (last - first + 1))))
+        local pct = math.floor((i - first + 1) * 100 / (last - first + 1))
+        ScanStatus(string.format(T("Читаю аукцион: %d%%"), pct), string.format(T("Чтение %d%%"), pct))
         coroutine.yield()
       end
     end
@@ -498,7 +568,7 @@ local function ReadRows(first, last, get, rows)
     local ok = coroutine.resume(co)
     if not ok then scan = nil; ScanStatus(T("Ошибка чтения аукциона")); return end
     if coroutine.status(co) ~= "dead" then return C_Timer.After(0, Step) end
-    FinishScan(prices, read, counts)
+    FinishScan(prices, read, counts, lows)
   end
   Step()
 end
@@ -509,8 +579,10 @@ local function ReadReplicate()
   local A = C_AuctionHouse
   local n = S(A.GetNumReplicateItems) or 0
   if n <= 0 then
+    -- игра не дала полный список (его недавно брал другой аддон) - сканируем по страницам
     scan = nil
-    ScanStatus(T("Аукцион не прислал список - попробуйте позже"))
+    ScanStatus(nil)
+    if ns.StartQuickScan then ns.StartQuickScan(true) end
     return
   end
   local function get(i)
@@ -551,9 +623,11 @@ local function QuickStatus()
   if not quick then return end
   if quick.phase == "recipes" then
     local pages = quick.total and math.max(1, math.ceil(quick.total / PER_PAGE)) or nil
-    ScanStatus(string.format(T("Быстрый скан: рецепты, стр. %d%s"), quick.page + 1, pages and ("/" .. pages) or ""))
+    ScanStatus(string.format(T("Быстрый скан: рецепты, стр. %d%s"), quick.page + 1, pages and ("/" .. pages) or ""),
+      string.format(T("Рецепты %d/%s"), quick.page + 1, pages and tostring(pages) or "?"))
   else
-    ScanStatus(string.format(T("Быстрый скан: цены %d/%d"), math.min(quick.idx, #quick.queue), #quick.queue))
+    local done, all = math.min(quick.idx, #quick.queue), #quick.queue
+    ScanStatus(string.format(T("Быстрый скан: цены %d/%d"), done, all), string.format(T("Цены %d/%d"), done, all))
   end
 end
 
@@ -562,26 +636,20 @@ local function QuickFinish()
   quick = nil
   scan = nil
   quickDriver:Hide()
+  -- быстрый скан заменяет прежние свои цены: старые лоты могли уже уйти
   local book = OwnBook()
-  book.counts = book.counts or {}
-  book.capped = book.capped or {}
-  local function Drop(id) book.items[id] = nil; book.counts[id] = nil; book.capped[id] = nil end
-  -- рецепты: всё, чего больше нет в категории, убираем из своих цен
-  for id in pairs(book.items) do
-    local _, _, _, _, _, class = S(GIII, id)
-    if class == RECIPE_CLASS and not q.prices[id] then Drop(id) end
-  end
-  -- предметы, которые искали и не нашли: сейчас их на аукционе нет
-  for _, id in ipairs(q.queue) do
-    if not q.prices[id] then Drop(id) end
-  end
+  local qset = {}
+  for _, id in ipairs(q.queue) do qset[id] = true end
   local n = 0
+  book.items, book.counts, book.capped = {}, {}, {}
   for id, p in pairs(q.prices) do
     book.items[id] = p
     book.counts[id] = q.counts[id]
     book.capped[id] = q.capped[id]
     n = n + 1
   end
+  book.robust = RobustAll(q.lows)
+  book.full, book.recipesCat, book.qset = false, true, qset
   book.at = time()
   book.n = 0
   for _ in pairs(book.items) do book.n = book.n + 1 end
@@ -615,22 +683,45 @@ local function BuildQueue()
   quick.idx = 0
 end
 
+-- Страница догрузилась? (игра присылает лоты сразу, а их данные - чуть позже)
+local function PageComplete()
+  local n = S(GetNumAuctionItems, "list") or 0
+  for i = 1, n do
+    local name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, id, hasAll = S(GetAuctionItemInfo, "list", i)
+    if not name or not id or hasAll == false then return false end
+  end
+  return true
+end
+
 local function QuickRead()
   local n, total = S(GetNumAuctionItems, "list")
   n = n or 0
   quick.total = total or n
+  -- при поиске одного предмета лот без номера, но с его названием - это он
+  local wantID, wantName
+  if quick.phase == "items" then
+    wantID = quick.queue[quick.idx]
+    wantName = wantID and S(GII, wantID)
+  end
   for i = 1, n do
-    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = S(GetAuctionItemInfo, "list", i)
+    local name, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, id = S(GetAuctionItemInfo, "list", i)
+    if not id and wantName and name == wantName then id = wantID end
     if id and count and count > 0 and buyout and buyout > 0 then
       local unit = math.max(1, math.floor(buyout / count))
       if not quick.prices[id] or unit < quick.prices[id] then quick.prices[id] = unit end
       quick.counts[id] = (quick.counts[id] or 0) + count
+      AddLow(quick.lows, id, unit)
     end
   end
   return n
 end
 
 local function QuickSend()
+  -- лоты от дешёвых к дорогим, как у Auctionator: первые страницы - самые честные цены
+  if SortAuctionSetSort then
+    if SortAuctionClearSort then pcall(SortAuctionClearSort, "list") end
+    pcall(SortAuctionSetSort, "list", "unitprice")
+  end
   if quick.phase == "recipes" then
     local filter = { { classID = RECIPE_CLASS } }
     if not pcall(QueryAuctionItems, "", nil, nil, quick.page, false, nil, false, false, filter) then return false end
@@ -641,6 +732,7 @@ local function QuickSend()
     if not pcall(QueryAuctionItems, name, nil, nil, quick.page, false, nil, false, true, nil) then return false end
   end
   quick.waiting = true
+  quick.gotAt = nil
   quick.sentAt = GetTime()
   QuickStatus()
   return true
@@ -671,14 +763,21 @@ end
 
 quickDriver:SetScript("OnUpdate", function()
   if not quick then quickDriver:Hide(); return end
-  if not ns.ahOpen then
+  if not ns.AHIsOpen() then
     quick, scan = nil, nil
     quickDriver:Hide()
     ScanStatus(nil)
     return
   end
   if quick.waiting then
-    if GetTime() - quick.sentAt > QUERY_TIMEOUT then
+    local now = GetTime()
+    if quick.gotAt then
+      -- ответ пришёл: читаем, когда страница догрузилась (или через 3 с - что есть)
+      if (PageComplete() and now - quick.gotAt > 0.3) or now - quick.gotAt > 3 then
+        quick.waiting, quick.gotAt = false, nil
+        QuickAdvance(QuickRead())
+      end
+    elseif now - quick.sentAt > QUERY_TIMEOUT then
       quick.waiting = false
       QuickAdvance(0)
     end
@@ -699,61 +798,223 @@ end)
 
 function ns.QuickListUpdate()
   if not quick or not quick.waiting then return false end
-  quick.waiting = false
-  local got = QuickRead()
-  QuickAdvance(got)
+  -- не читаем сразу: ждём, пока догрузятся данные лотов (см. обработчик выше)
+  quick.gotAt = quick.gotAt or GetTime()
   return true
 end
 
-local function StartQuickScan()
-  if not (QueryAuctionItems and CanSendAuctionQuery and GetAuctionItemInfo) then
-    ns.Print(T("этот клиент игры не умеет сканировать весь аукцион сразу"))
+------------------------------------------------------------------------
+-- Скан всего аукциона через поиск (новый аукцион, как в Forever).
+-- Пустой поиск отдаёт ВСЕ предметы аукциона порциями: у каждого -
+-- минимальная цена и сколько штук выставлено. Ограничений по времени нет.
+------------------------------------------------------------------------
+local browse
+local browseDriver = CreateFrame("Frame")
+browseDriver:Hide()
+local ownSend = false
+local PAGE_WAIT = 10
+
+local function BrowseAPI()
+  local A = C_AuctionHouse
+  return A and A.SendBrowseQuery and A.GetBrowseResults and A.RequestMoreBrowseResults and true or false
+end
+
+local function BrowseStatus()
+  if not browse then return end
+  local est = browse.estimate
+  local short
+  if est and est > browse.items then
+    short = string.format(T("Скан %d/~%d"), browse.items, est)
+  else
+    short = string.format(T("Скан: %d предм."), browse.items)
+  end
+  ScanStatus(string.format(T("Сканирую аукцион: прочитано %d предметов"), browse.items), short)
+end
+
+local function BrowseCount()
+  local n = 0
+  for _ in pairs(browse.prices) do n = n + 1 end
+  browse.items = n
+end
+
+local function BrowseRead(results, reset)
+  if reset then browse.prices, browse.counts = {}, {} end
+  for _, r in ipairs(results or {}) do
+    local k = r.itemKey
+    local id = k and k.itemID
+    local p = tonumber(r.minPrice)
+    if id and p and p > 0 then
+      if not browse.prices[id] or p < browse.prices[id] then browse.prices[id] = p end
+      browse.counts[id] = (browse.counts[id] or 0) + (tonumber(r.totalQuantity) or 0)
+    end
+  end
+  BrowseCount()
+end
+
+local function BrowseFinish(complete)
+  local b = browse
+  browse = nil
+  scan = nil
+  browseDriver:Hide()
+  if not b or b.items == 0 then
+    ScanStatus(T("Аукцион не прислал список - попробуйте позже"))
     return
   end
-  quick = { phase = "recipes", page = 0, prices = {}, counts = {}, capped = {}, queue = {}, idx = 0 }
+  local book = OwnBook()
+  book.items = b.prices
+  book.robust = {}
+  book.counts = b.counts
+  book.capped = {}
+  -- весь аукцион прочитан: чего нет в списке - того сейчас нет на аукционе
+  book.full = complete and true or false
+  book.recipesCat, book.qset = complete and true or nil, nil
+  book.at = time()
+  book.n = b.items
+  book.browseItems = complete and b.items or book.browseItems
+  if ns.ResetCraftCandidates then ns.ResetCraftCandidates() end
+  ScanStatus(nil)
+  if complete then
+    ns.Print(string.format(T("скан аукциона завершён: %d разных предметов"), b.items))
+  else
+    ns.Print(string.format(T("скан прерван - сохранено %d предметов"), b.items))
+  end
+  if ns.OnCraftScanDone then ns.OnCraftScanDone() end
+end
+
+local function Ready()
+  local A = C_AuctionHouse
+  return not A.IsThrottledMessageSystemReady or S(A.IsThrottledMessageSystemReady)
+end
+
+-- Запросить следующую порцию (или первую), когда аукцион готов принять запрос
+local function BrowseAsk()
+  if not browse then return end
+  browse.ask = true
+end
+
+browseDriver:SetScript("OnUpdate", function()
+  if not browse then browseDriver:Hide(); return end
+  if not ns.AHIsOpen() then
+    browse, scan = nil, nil
+    browseDriver:Hide()
+    ScanStatus(nil)
+    ns.Print(T("скан остановлен: аукцион закрыт"))
+    return
+  end
+  local now = GetTime()
+  if browse.ask and Ready() then
+    browse.ask = false
+    browse.sentAt = now
+    browse.awaiting = true
+    ownSend = true
+    local ok
+    if browse.gotFirst then
+      ok = pcall(C_AuctionHouse.RequestMoreBrowseResults)
+    else
+      ok = pcall(C_AuctionHouse.SendBrowseQuery, { searchString = "", sorts = {}, filters = {}, itemClassFilters = {} })
+    end
+    ownSend = false
+    if not ok then BrowseFinish(false) end
+    return
+  end
+  if browse.awaiting and now - (browse.sentAt or now) > PAGE_WAIT then
+    -- ответ не пришёл: аукцион мог потерять запрос - спрашиваем ещё раз, потом сдаёмся
+    browse.awaiting = false
+    browse.retries = (browse.retries or 0) + 1
+    if browse.retries > 2 then BrowseFinish(false) else BrowseAsk() end
+  end
+end)
+
+local function OnBrowseEvent(event, added)
+  if not browse or not browse.awaiting then return false end
+  browse.awaiting = false
+  browse.retries = 0
+  if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+    browse.gotFirst = true
+    BrowseRead(S(C_AuctionHouse.GetBrowseResults), true)
+  else
+    BrowseRead(type(added) == "table" and added or nil, false)
+  end
+  BrowseStatus()
+  local full = not C_AuctionHouse.HasFullBrowseResults or S(C_AuctionHouse.HasFullBrowseResults)
+  if full then BrowseFinish(true) else BrowseAsk() end
+  return true
+end
+ns.OnBrowseEvent = OnBrowseEvent
+
+-- Чужой поиск во время скана (вы что-то ищете на аукционе или другой аддон):
+-- список становится другим - скан останавливается, чтобы не сохранить неполные данные
+if C_AuctionHouse and hooksecurefunc then
+  pcall(hooksecurefunc, C_AuctionHouse, "SendBrowseQuery", function(q)
+    if not browse or ownSend then return end
+    local same = type(q) == "table" and (q.searchString or "") == ""
+      and not (q.filters and #q.filters > 0) and not (q.itemClassFilters and #q.itemClassFilters > 0)
+    if not same then
+      local items = browse.items
+      BrowseFinish(false)
+      ns.Print(string.format(T("на аукционе начат другой поиск - скан остановлен (прочитано %d)"), items))
+    end
+  end)
+end
+
+local function StartBrowseScan()
+  browse = { prices = {}, counts = {}, items = 0, gotFirst = false,
+    estimate = OwnBook().browseItems }
+  scan = { kind = "browse" }
+  ns.Print(T("сканирую весь аукцион - не закрывайте его и не ищите ничего, пока идёт скан"))
+  BrowseStatus()
+  BrowseAsk()
+  browseDriver:Show()
+end
+
+local function StartQuickScan(fromFull)
+  -- новый аукцион: скан всего аукциона через поиск
+  if BrowseAPI() then return StartBrowseScan() end
+  if not (QueryAuctionItems and CanSendAuctionQuery and GetAuctionItemInfo) then
+    ns.Print(T("этот клиент игры не умеет сканировать аукцион"))
+    return
+  end
+  quick = { phase = "recipes", page = 0, prices = {}, counts = {}, capped = {}, lows = {}, queue = {}, idx = 0 }
   scan = { kind = "quick" }
-  ns.Print(T("быстрый скан: смотрю рецепты и нужные для них предметы - около 1-2 минут, не закрывайте аукцион"))
+  if fromFull then
+    ns.Print(T("полный список сейчас недоступен - сканирую по страницам: рецепты и всё, что нужно для крафта"))
+  else
+    ns.Print(T("сканирую аукцион по страницам: рецепты и всё, что нужно для крафта - не закрывайте аукцион"))
+  end
   QuickStatus()
   quickDriver:Show()
 end
 
--- mode: "full" - только полный, "quick" - только быстрый, nil - полный, если разрешён, иначе быстрый
+ns.StartQuickScan = StartQuickScan
+
+-- Остановить скан
+function ns.StopCraftScan()
+  if not scan then return end
+  if browse then BrowseFinish(false); return end
+  quick, scan = nil, nil
+  quickDriver:Hide()
+  ScanStatus(nil)
+  ns.Print(T("скан остановлен"))
+end
+
+-- Скан: полный список аукциона, если игра его сейчас даёт, иначе - сразу по страницам.
+-- Ограничений по времени нет: кнопка работает всегда.
 function ns.StartCraftScan(mode)
   if not CDB then return end
   if scan then return end
-  if not ns.ahOpen then ns.Print(T("откройте аукцион, чтобы просканировать его")); return end
+  if not ns.AHIsOpen() then ns.Print(T("откройте аукцион, чтобы просканировать его")); return end
   local A = C_AuctionHouse
   local hasFull = A and A.ReplicateItems and A.GetNumReplicateItems and A.GetReplicateItemInfo
-  local left = ns.CraftScanLeft()
-  if mode == "quick" or (mode == nil and (left > 0 or not hasFull)) then
-    if left > 0 and mode == nil then
-      ns.Print(string.format(T("полный скан будет доступен через %s - делаю быстрый"), ns.Dur(left)))
-    end
+  if mode == "quick" or not hasFull or ns.CraftScanLeft() > 0 then
     return StartQuickScan()
   end
-  if left > 0 then
-    ns.Print(string.format(T("игра разрешает полный скан раз в 15 минут - осталось %s"), ns.Dur(left)))
-    return
-  end
-  if hasFull then
-    scan = { kind = "replicate", started = GetTime() }
-    CDB.getAllAt = time()
-    ScanStatus(T("Жду ответ аукциона..."))
-    if not pcall(A.ReplicateItems) then scan = nil; ScanStatus(T("Ошибка чтения аукциона")); return end
-    local s = scan
-    C_Timer.After(20, function() if scan == s and not s.reading then ReadReplicate() end end)
-  elseif QueryAuctionItems and CanSendAuctionQuery then
-    local _, all = S(CanSendAuctionQuery)
-    if not all then return StartQuickScan() end
-    scan = { kind = "legacy", started = GetTime() }
-    CDB.getAllAt = time()
-    ScanStatus(T("Жду ответ аукциона..."))
-    if not pcall(QueryAuctionItems, "", nil, nil, 0, false, nil, true) then
-      scan = nil; ScanStatus(T("Ошибка чтения аукциона")); return
-    end
-  else
-    ns.Print(T("этот клиент игры не умеет сканировать весь аукцион сразу"))
-  end
+  scan = { kind = "replicate", started = GetTime() }
+  CDB.getAllAt = time()
+  ScanStatus(T("Жду ответ аукциона..."), T("Жду ответ..."))
+  if not pcall(A.ReplicateItems) then scan = nil; return StartQuickScan(true) end
+  -- нет ответа за 10 секунд - игра не даёт полный список: сканируем по страницам
+  local s = scan
+  C_Timer.After(10, function() if scan == s and not s.reading then ReadReplicate() end end)
 end
 
 function ns.CraftScanning() return scan ~= nil end
@@ -766,6 +1027,16 @@ local candCache, candAt
 local function CandidateItems()
   if candCache and GetTime() - candAt < 60 then return candCache end
   local set = {}
+  -- свежий свой скан: только рецепты, которые сейчас реально выставлены
+  local book = OwnBook()
+  if book.at and time() - book.at <= FRESH and (book.full or book.recipesCat) then
+    for id in pairs(book.items) do
+      local _, _, _, _, _, class = S(GIII, id)
+      if class == RECIPE_CLASS then set[id] = true end
+    end
+    candCache, candAt = set, GetTime()
+    return set
+  end
   local function Add(id)
     id = tonumber(id)
     if id and not set[id] then
@@ -795,8 +1066,8 @@ function ns.CraftCost(r)
   local total, missing, parts = 0, false, {}
   for _, rg in ipairs(r.r or {}) do
     local id, n = rg[1], rg[2]
-    local unit, src = ns.BuyPrice(id)
-    parts[#parts + 1] = { id = id, n = n, unit = unit, src = src }
+    local unit, src, hist = ns.BuyPrice(id)
+    parts[#parts + 1] = { id = id, n = n, unit = unit, src = src, hist = hist }
     if unit then total = total + unit * n else missing = true end
   end
   if #parts == 0 then missing = true end
@@ -809,12 +1080,17 @@ function ns.BuildCraftRows()
   if not CDB then return rows, unknown end
   for itemID in pairs(CandidateItems()) do
     local recipeID, line = ns.RecipeForItem(itemID)
-    local price, priceSrc = ns.AHPrice(itemID)
+    local price, priceSrc, _, priceAbsent = ns.AHPrice(itemID, "min")
+    -- рецепта сейчас нет на аукционе (по свежему скану) - купить его нельзя
+    if priceAbsent then price = nil end
     if recipeID and price then
       local r = CDB.prof[line].list[recipeID]
       local cost, missing, parts = ns.CraftCost(r)
-      local sell, sellSrc = nil, nil
-      if r.o then sell, sellSrc = ns.AHPrice(r.o) end
+      local sell, sellSrc, sellAbsent = nil, nil, false
+      if r.o then
+        local _
+        sell, sellSrc, _, sellAbsent = ns.AHPrice(r.o)
+      end
       local q = r.q or 1
       local gross = sell and sell * q or nil
       local profit = (gross and not missing) and math.floor(gross * (1 - AH_CUT) - cost) or nil
@@ -828,7 +1104,12 @@ function ns.BuildCraftRows()
       }
       local row = rows[#rows]
       row.recipes, row.recipesCap = ns.AHCount(itemID, priceSrc)
-      if r.o and sellSrc then row.onah, row.onahCap = ns.AHCount(r.o, sellSrc) end
+      if r.o then
+        if sellAbsent then row.onah = 0
+        elseif sellSrc then row.onah, row.onahCap = ns.AHCount(r.o, sellSrc) end
+      end
+      row.sellHist = sellAbsent and sell ~= nil
+      for _, p in ipairs(parts) do if p.hist then row.costHist = true end end
     elseif line and price and not (CDB.prof[line] and next(CDB.prof[line].list)) then
       unknown[line] = (unknown[line] or 0) + 1
     end
@@ -908,6 +1189,10 @@ ev:SetScript("OnEvent", function(_, event, a1)
       local tok = s.token
       C_Timer.After(2, function() if scan == s and s.token == tok then ReadLegacy() end end)
     end
+  elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+    OnBrowseEvent(event, a1)
+  elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+    if browse and browse.awaiting then browse.awaiting = false; BrowseAsk() end
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     ns.craftDirty = true
   end
@@ -925,7 +1210,8 @@ function ns.InitCraft(db)
   for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED",
     "MERCHANT_SHOW", "MERCHANT_UPDATE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
     "PLAYER_INTERACTION_MANAGER_FRAME_SHOW", "PLAYER_INTERACTION_MANAGER_FRAME_HIDE",
-    "REPLICATE_ITEM_LIST_UPDATE", "AUCTION_ITEM_LIST_UPDATE", "GET_ITEM_INFO_RECEIVED" }) do
+    "REPLICATE_ITEM_LIST_UPDATE", "AUCTION_ITEM_LIST_UPDATE", "GET_ITEM_INFO_RECEIVED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do
     Reg(e)
   end
 end

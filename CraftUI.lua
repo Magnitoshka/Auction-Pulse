@@ -186,15 +186,15 @@ local scanBtn = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
 scanBtn:SetSize(170, 22)
 scanBtn:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
 scanBtn:SetText(T("Сканировать аукцион"))
-scanBtn:SetScript("OnClick", function() ns.StartCraftScan(); ns.RenderCraft() end)
+scanBtn:SetScript("OnClick", function()
+  if ns.CraftScanning() then ns.StopCraftScan() else ns.StartCraftScan() end
+  ns.RenderCraft()
+end)
 scanBtn:SetScript("OnEnter", function(self)
   GameTooltip:SetOwner(self, "ANCHOR_TOP")
   GameTooltip:SetText(T("Сканировать аукцион"), 1, 0.82, 0)
-  GameTooltip:AddLine(T("Полный скан читает весь аукцион за несколько секунд, но игра разрешает его раз в 15 минут."), 0.85, 0.85, 0.85, true)
-  GameTooltip:AddLine(T("Когда полный недоступен, делается быстрый: категория «Рецепты» и нужные для них предметы - без ограничений, 1-2 минуты."), 0.85, 0.85, 0.85, true)
-  GameTooltip:AddLine(T("Нужно стоять у аукциониста. Цены из Auctionator и Mastercraft используются и без скана."), 0.6, 0.6, 0.6, true)
-  local left = ns.CraftScanLeft()
-  if left > 0 then GameTooltip:AddLine(string.format(T("Полный скан снова через %s"), ns.Dur(left)), 1, 0.5, 0.3) end
+  GameTooltip:AddLine(T("Работает в любой момент: читает весь аукцион - цену и количество каждого предмета."), 0.85, 0.85, 0.85, true)
+  GameTooltip:AddLine(T("Прогресс виден на кнопке, повторный клик - остановить. Пока идёт скан, не ищите ничего на аукционе."), 0.6, 0.6, 0.6, true)
   GameTooltip:Show()
 end)
 scanBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -391,6 +391,13 @@ local function RowTooltip(self, owner)
   GameTooltip:AddLine(T("AuctionPulse - выгодные рецепты"), 1, 0.82, 0)
   if d.known then GameTooltip:AddLine(T("Этот персонаж уже знает рецепт"), 0.3, 1, 0.3) end
   GameTooltip:AddDoubleLine(T("Реагенты на один крафт:"), MoneyOr(d.cost), 0.8, 0.8, 0.8, 1, 1, 1)
+  if d.costHist then
+    local hist = {}
+    for _, p in ipairs(d.parts or {}) do
+      if p.hist then hist[#hist + 1] = S(GII, p.id) or ("#" .. p.id) end
+    end
+    GameTooltip:AddLine("* " .. T("Сейчас нет на аукционе, цена по прошлым данным: ") .. table.concat(hist, ", "), 1, 0.6, 0.25, true)
+  end
   local miss = {}
   for _, p in ipairs(d.parts or {}) do
     if not p.unit then miss[#miss + 1] = S(GII, p.id) or ("#" .. p.id) end
@@ -402,6 +409,9 @@ local function RowTooltip(self, owner)
     local sellText = d.sell and (ns.Money(d.sell, 11) .. (d.q > 1 and (" |cff888888(" .. d.q .. " x " .. ns.Money(d.sellUnit, 10) .. ")|r") or ""))
       or ("|cffff6040" .. T("нет цены") .. "|r")
     GameTooltip:AddDoubleLine(T("Продажа на аукционе:"), sellText, 0.8, 0.8, 0.8, 1, 1, 1)
+    if d.sellHist then
+      GameTooltip:AddLine("* " .. T("Таких вещей сейчас на аукционе нет - конкурентов нет, цена по прошлым данным"), 1, 0.6, 0.25, true)
+    end
     if d.onah then
       GameTooltip:AddDoubleLine(T("Таких вещей уже на аукционе:"), d.onah .. (d.onahCap and "+" or ""), 0.8, 0.8, 0.8, 1, 1, 1)
     end
@@ -574,8 +584,9 @@ local function DrawRows()
       end
       r.cells[COL.price]:SetText(MoneyOr(d.price))
       r.cells[COL.recipes]:SetText(Cnt(d.recipes, d.recipesCap))
-      r.cells[COL.cost]:SetText(MoneyOr(d.cost))
-      r.cells[COL.sell]:SetText(d.r.o and MoneyOr(d.sell) or "|cff777777-|r")
+      local star = "|cffff9040*|r"
+      r.cells[COL.cost]:SetText(MoneyOr(d.cost) .. ((d.cost and d.costHist) and star or ""))
+      r.cells[COL.sell]:SetText(d.r.o and (MoneyOr(d.sell) .. ((d.sell and d.sellHist) and star or "")) or "|cff777777-|r")
       if not d.r.o then
         r.cells[COL.onah]:SetText("|cff777777-|r")
       elseif d.onah then
@@ -672,10 +683,12 @@ function ns.RenderCraft()
 
   -- кнопка скана
   if ns.CraftScanning() then
-    scanBtn:Disable(); scanBtn:SetText(T("Сканирую..."))
+    -- прогресс прямо на кнопке; клик - остановить
+    scanBtn:Enable()
+    scanBtn:SetText(ns.craftScanShort or T("Сканирую..."))
   else
     scanBtn:SetText(T("Сканировать аукцион"))
-    if ns.ahOpen then scanBtn:Enable() else scanBtn:Disable() end
+    if ns.AHIsOpen() then scanBtn:Enable() else scanBtn:Disable() end
   end
 
   -- пусто
@@ -710,6 +723,9 @@ function ns.RenderCraft()
   local parts = {}
   if src.own then
     parts[#parts + 1] = string.format(T("свой скан %s"), ns.Clock(src.own))
+    if time() - src.own > 12 * 3600 then
+      parts[#parts] = parts[#parts] .. " |cffff9040(" .. T("устарел - просканируйте аукцион") .. ")|r"
+    end
   else
     parts[#parts + 1] = "|cff888888" .. T("свой скан: нет") .. "|r"
   end
@@ -718,7 +734,7 @@ function ns.RenderCraft()
   local status = ns.craftScanText and ("  |cffffd100" .. ns.craftScanText .. "|r") or ""
   local profit = 0
   for _, d in ipairs(all) do if d.profit and d.profit > 0 then profit = profit + 1 end end
-  foot:SetText(T("Цены: ") .. table.concat(parts, "  ·  ") .. "    " ..
+  foot:SetText(T("Цены: ") .. table.concat(parts, "   |cff666666|||r   ") .. "    " ..
     string.format(T("Рецептов на аукционе: %d, выгодных: |cff40ff40%d|r"), #all, profit) .. status)
 
   local db = {}
@@ -732,7 +748,7 @@ function ns.RenderCraft()
   if #miss > 0 then
     t2 = t2 .. "    |cffff9040" .. T("Не открывались: ") .. table.concat(miss, ", ") .. "|r"
   end
-  foot2:SetText(t2 .. "    |cff666666" .. T("Прибыль - после комиссии аукциона 5%") .. "|r")
+  foot2:SetText(t2 .. "    |cff666666" .. T("Прибыль - после комиссии аукциона 5%") .. ",  |cffff9040*|r " .. T("цена по прошлым данным") .. "|r")
 
   Layout()
   DrawRows()

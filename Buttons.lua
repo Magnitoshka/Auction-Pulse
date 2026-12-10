@@ -400,8 +400,9 @@ ahIcon:SetScript("OnEnter", function(self)
   GameTooltip:AddLine(" ")
   GameTooltip:AddLine(T("Левый клик - открыть таблицу рецептов"), 0.6, 1, 0.6)
   GameTooltip:AddLine(T("Правый клик - сканировать аукцион"), 0.6, 1, 0.6)
-  local left = ns.CraftScanLeft and ns.CraftScanLeft() or 0
-  if left > 0 then GameTooltip:AddLine(string.format(T("Полный скан снова через %s, быстрый - сейчас"), ns.Dur(left)), 1, 0.5, 0.3) end
+  if ns.CraftScanning and ns.CraftScanning() and ns.craftScanShort then
+    GameTooltip:AddLine(T("Сканирую: ") .. ns.craftScanShort, 1, 0.82, 0)
+  end
   GameTooltip:Show()
 end)
 ahIcon:SetScript("OnLeave", function() GameTooltip:Hide() end)
